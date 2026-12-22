@@ -38,7 +38,7 @@ small{font-size:12px}.hint{margin-top:8px}
 details{border-top:1px solid var(--line);padding:0 1px}
 summary{font-weight:620;padding:12px 0;color:#e7dfdc}
 details p{margin:0 0 12px}
-.status{gap:7px;font-size:13px}.dot{height:7px;width:7px;border-radius:50%;background:#c57731}
+#reload{color:var(--accent);font-weight:640;min-height:36px}#reload:hover{text-decoration:underline}.preview>.line{flex-wrap:wrap;row-gap:2px}.status{gap:7px;font-size:13px}.dot{height:7px;width:7px;border-radius:50%;background:#c57731}
 #map{display:block;width:100%;position:relative;cursor:crosshair;overflow:hidden;border-radius:15px;background:#211f1e;aspect-ratio:1672/941;touch-action:manipulation;margin:10px 0 6px}
 #room{width:100%;height:100%;display:block;pointer-events:none;user-select:none}
 #shadow,#marker,#tip{position:absolute;pointer-events:none}
@@ -78,7 +78,7 @@ footer{padding:20px 0 35px;border-top:1px solid var(--line);flex-wrap:wrap}
 <details><summary>Как скопировать ссылку?</summary><p>На компьютере нажми на картинку правой кнопкой мыши и выбери «Копировать адрес изображения».</p><p>На телефоне зажми картинку и скопируй ссылку на изображение. Если такого пункта нет, открой картинку в новой вкладке и скопируй адрес.</p></details>
 <details><summary>Какие ссылки подойдут?</summary><p>С eblo.id, ibb.co и ibb.co.com можно скопировать адрес страницы одной картинки. Для i.ibb.co, i.imgur.com, cdn.shazoo.ru, i.postimg.cc, upload.wikimedia.org, images.unsplash.com и Discord нужна прямая ссылка HTTPS.</p><p>JPG, PNG или WebP до 6 МБ и 16 Мп. Не добавляй личные данные в ссылку.</p></details>
 </section>
-<section class="preview"><div class="line"><h2>Выбери место</h2><div class="status"><span class="dot"></span><span id="sync">Фон комнаты</span></div></div>
+<section class="preview"><div class="line"><h2>Выбери место</h2><div class="status"><span class="dot"></span><span id="sync" aria-live="polite">Фон комнаты</span><button type="button" id="reload" title="Проверить фон комнаты">↻ Обновить</button></div></div>
 <button id="map" aria-label="Выбрать место и скопировать сообщение. Стрелки перемещают точку, Enter копирует.">
 <img id="room" alt="Комната стримера" src="room.jpg" draggable="false">
 <svg id="shadow" viewBox="0 0 640 360" preserveAspectRatio="none" aria-hidden="true">
@@ -188,15 +188,51 @@ map.onkeydown=e=>{
 };
 idea.oninput=ref.oninput=()=>{copy.textContent='Скопировать';update()};copy.onclick=send;
 const remote='https://raw.githubusercontent.com/ehchobyah/RoomAI/live/room.jpg';
-function refresh(){
- if(document.hidden)return;
- const img=new Image();
- img.onload=()=>{room.src=img.src;loaded=true;document.querySelector('.dot').style.background='#168567';sync.textContent='Проверено '+new Date().toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})};
- img.onerror=()=>{sync.textContent='Последний снимок';document.querySelector('.dot').style.background='#c57731'};
- img.src=(remote.startsWith('https:')?remote:'room.jpg')+'?v='+Math.floor(Date.now()/30000);
+const reload=el('reload');
+let refreshing=false,lastCheck=0,confirmed='';
+function statusRoom(text,ok){
+ sync.textContent=text;
+ document.querySelector('.dot').style.background=ok?'#168567':'#c57731';
 }
-refresh();setInterval(refresh,30000);document.addEventListener('visibilitychange',refresh);
-
+async function loadRoom(url){
+ const img=new Image();
+ img.src=url;
+ await Promise.race([img.decode(),new Promise((_,reject)=>setTimeout(reject,12000))]);
+ if(img.naturalWidth!==1672||img.naturalHeight!==941)throw Error('size');
+ room.src=url;loaded=true;
+}
+async function refresh(force=false){
+ if(document.hidden||refreshing||(!force&&Date.now()-lastCheck<70000))return;
+ refreshing=true;lastCheck=Date.now();reload.disabled=true;
+ statusRoom('Проверяю…',false);
+ try{
+  if(!remote.startsWith('https:')){await loadRoom('room.jpg');statusRoom('Локальный фон',false);return}
+  const repo=new URL(remote).pathname.split('/').slice(1,3).join('/');
+  const r=await fetch('https://api.github.com/repos/'+repo+'/git/ref/heads/live?t='+Date.now(),{cache:'no-store',signal:AbortSignal.timeout(8500)});
+  if(!r.ok)throw Error('ref');
+  const sha=(await r.json()).object.sha;
+  if(!/^[a-f0-9]{40}$/.test(sha))throw Error('version');
+  if(sha!==confirmed){
+   const url=remote.replace('/live/room.jpg','/'+sha+'/room.jpg');
+   try{await loadRoom(url)}
+   catch(error){
+    const res=await fetch('https://api.github.com/repos/'+repo+'/contents/room.jpg?ref='+sha,{signal:AbortSignal.timeout(9000)});
+    if(!res.ok)throw error;
+    const data=await res.json();
+    if(!data.content)throw error;
+    await loadRoom('data:image/jpeg;base64,'+data.content.replace(/\s/g,''));
+   }
+   confirmed=sha;
+  }
+  statusRoom('Проверено '+new Date().toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit',second:'2-digit'}),true);
+ }catch(e){
+  if(!confirmed&&remote.startsWith('https:'))try{await loadRoom(remote+'?v='+Date.now())}catch(ignore){}
+  statusRoom('Версия не проверена',false);
+ }finally{refreshing=false;reload.disabled=false}
+}
+reload.onclick=()=>refresh(true);
+refresh();setInterval(()=>refresh(),75000);
+document.addEventListener('visibilitychange',()=>refresh());
 </script></body></html>
 <!--
 Copyright 2021 The Onest Project Authors (https://github.com/googlefonts/onest)
